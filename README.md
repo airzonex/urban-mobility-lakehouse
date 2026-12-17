@@ -6,6 +6,56 @@ The data source is [NYC TLC Trip Record Data](https://www.nyc.gov/site/tlc/about
 
 ## Architecture
 
+```mermaid
+flowchart TD
+    TLC["NYC TLC Trip Records"]
+
+    subgraph Orchestration
+        AF["Apache Airflow"]
+    end
+
+    subgraph Processing
+        ING["Python Ingestion"]
+        SILVER_JOB["PySpark Silver Job"]
+        GOLD_JOB["PySpark Gold Job"]
+    end
+
+    subgraph Storage["MinIO Object Storage"]
+        RAW["Raw — Parquet and JSON metadata"]
+        SILVER["Silver — Iceberg trip records"]
+        GOLD["Gold — Iceberg daily statistics"]
+    end
+
+    subgraph Catalog
+        PG[("PostgreSQL Iceberg JDBC Catalog")]
+    end
+
+    subgraph Query["SQL and Validation"]
+        TRINO["Trino"]
+    end
+
+    TLC --> ING
+    ING --> RAW
+    RAW --> SILVER_JOB
+    SILVER_JOB --> SILVER
+    SILVER --> GOLD_JOB
+    GOLD_JOB --> GOLD
+
+    SILVER --> TRINO
+    GOLD --> TRINO
+
+    AF -.->|Orchestrates| ING
+    AF -.->|Orchestrates| SILVER_JOB
+    AF -.->|Orchestrates| GOLD_JOB
+    AF -.->|Validates via SQL| TRINO
+
+    SILVER_JOB -.->|Catalog access| PG
+    GOLD_JOB -.->|Catalog access| PG
+    TRINO -.->|Catalog access| PG
+```
+
+Solid arrows represent data flow. Dotted arrows represent orchestration, validation queries and catalog access.
+
 | Component | Purpose |
 | --- | --- |
 | Python | Source file ingestion and metadata generation |
