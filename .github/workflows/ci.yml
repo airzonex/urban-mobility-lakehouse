@@ -71,3 +71,61 @@ jobs:
 
       - name: Run Airflow tests
         run: make test-airflow
+
+  ingestion:
+    name: Ingestion integration tests (MinIO)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      MINIO_ROOT_USER: ci-ingestion
+      MINIO_ROOT_PASSWORD: ci-only-minio-password
+      MINIO_REGION: us-east-1
+      MINIO_API_PORT: "19000"
+      MINIO_IMAGE: chainguard/minio:latest@sha256:709099319add48dfb44aa596a7070d3ddd8dd04d7ae881765719aec29df9e510
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.10"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install project and development dependencies
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/python -m pip install -e ".[dev]"
+          .venv/bin/python -m pip check
+
+      - name: Start MinIO
+        run: |
+          docker run --detach --name ci-minio \
+            --tmpfs /data:rw,mode=1777,size=256m \
+            --publish "127.0.0.1:${MINIO_API_PORT}:9000" \
+            --env MINIO_ROOT_USER \
+            --env MINIO_ROOT_PASSWORD \
+            "${MINIO_IMAGE}" server /data
+
+      - name: Wait for MinIO readiness
+        run: |
+          curl --fail --silent --show-error \
+            --retry 30 --retry-all-errors \
+            --retry-delay 2 --max-time 3 --retry-max-time 60 \
+            "http://127.0.0.1:${MINIO_API_PORT}/minio/health/ready"
+
+      - name: Run ingestion integration tests
+        run: make test-ingestion
+
+      - name: Show MinIO logs on failure
+        if: failure()
+        run: docker logs ci-minio || true
+
+      - name: Remove MinIO container and anonymous volumes
+        if: always()
+        run: docker rm --force --volumes ci-minio || true
