@@ -76,6 +76,68 @@ Spark jobs run with `local[2]` inside a single container; this setup does not de
 
 Gold validation runs in an Airflow task and queries Trino directly.
 
+## Pipeline demonstration
+
+### Monthly pipeline execution
+
+The following example shows a successful execution of the monthly Airflow DAG, covering source ingestion, ingestion-result validation, Silver and Gold transformations, and final reconciliation through Trino.
+
+![Successful monthly Airflow DAG](docs/images/airflow-monthly-dag.png)
+
+### Analytical example
+
+The Gold layer supports analytical queries over pre-aggregated trip statistics without scanning individual Silver trip records.
+
+The following query identifies the ten busiest pickup zones in January 2024 and compares their average trip distances, durations and recorded total amounts.
+
+Only trips satisfying the Gold inclusion rules are considered.
+
+```sql
+SELECT
+    pickup_location_id,
+    SUM(trip_count) AS trips,
+    ROUND(
+        SUM(total_distance_miles) / SUM(trip_count),
+        2
+    ) AS avg_distance_miles,
+    ROUND(
+        SUM(total_duration_seconds) / 60.0 / SUM(trip_count),
+        2
+    ) AS avg_duration_minutes,
+    ROUND(
+        SUM(total_amount_sum) / SUM(trip_count),
+        2
+    ) AS avg_amount_usd
+FROM lakehouse.gold.daily_pickup_zone_stats
+WHERE source_month = DATE '2024-01-01'
+GROUP BY pickup_location_id
+ORDER BY trips DESC, pickup_location_id
+LIMIT 10;
+```
+
+#### Query results — January 2024
+
+| Pickup zone ID | Trips | Avg. distance (miles) | Avg. duration (min) | Avg. amount (USD) |
+| ---: | ---: | ---: | ---: | ---: |
+| 161 | 140,243 | 2.60 | 14.62 | 23.94 |
+| 237 | 140,177 | 1.72 | 11.63 | 19.78 |
+| 132 | 138,487 | 15.94 | 38.09 | 80.86 |
+| 236 | 134,043 | 1.87 | 11.89 | 20.25 |
+| 162 | 104,389 | 2.26 | 14.06 | 23.32 |
+| 230 | 103,028 | 2.97 | 16.06 | 26.85 |
+| 186 | 102,182 | 2.30 | 15.94 | 24.10 |
+| 142 | 101,860 | 2.12 | 12.96 | 21.32 |
+| 138 | 87,708 | 9.71 | 27.57 | 66.37 |
+| 239 | 86,545 | 2.29 | 12.17 | 21.20 |
+
+#### Observations
+
+- Pickup zones 161 and 237 have the highest trip volumes, with approximately 140,000 eligible trips each.
+- Zone 132 has the longest average trip distance (15.94 miles) and the highest average recorded amount ($80.86) among the ten busiest zones.
+- Zones 132 and 138 exhibit substantially longer trips than the other eight zones in the ranking.
+
+Monthly averages are calculated from additive daily metrics, preserving the correct weighting by trip count.
+
 ## First-time setup
 
 Run the following commands from the project root.
